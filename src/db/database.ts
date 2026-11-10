@@ -27,11 +27,11 @@ export class Database implements OnModuleInit,OnModuleDestroy,MongoContext {
    ['public_forms',{slug:1},{unique:true}],['form_submissions',{token_hash:1},{unique:true}],['workspace_users',{email:1},{unique:true}],['user_sessions',{token_hash:1},{unique:true}],
    ['user_sessions',{expires_at:1},{expireAfterSeconds:0}],['public_rate_limits',{expires_at:1},{expireAfterSeconds:0}],['public_rate_limits',{key:1},{unique:true}],['audit_log',{created_at:-1}],['cmda_members',{member_id:1},{unique:true}],['cmda_members',{contact_id:1},{unique:true}],
    ['cmda_contact_history',{contact_id:1},{unique:true}],['cmda_sync_receipts',{event_id:1},{unique:true}],['cmda_feedback_outbox',{event_key:1},{unique:true}],
-   ['cmda_feedback_outbox',{sequence:1},{unique:true}],['cmda_request_nonces',{expires_at:1},{expireAfterSeconds:0}],['cmda_pending_triggers',{contact_id:1,trigger_type:1,trigger_id:1},{unique:true}],
+   ['cmda_feedback_outbox',{sequence:1},{unique:true}],['cmda_request_nonces',{expires_at:1},{expireAfterSeconds:0}],['cmda_pending_triggers',{contact_id:1,trigger_type:1,trigger_id:1},{unique:true}],['media_files',{name:1},{unique:true}],
   ];
   try{const legacy=(await this.collection('lists').listIndexes().toArray()).find(index=>index.name==='integration_1'&&index.sparse);if(legacy)await this.collection('lists').dropIndex('integration_1');}catch(error:any){if(error?.codeName!=='NamespaceNotFound')throw error;}
   for(const [name,key,options] of indexes)await this.collection(name).createIndex(key,options);
-  await this.collection('workspace_settings').updateOne({id:true},{$setOnInsert:{id:true,data:{name:'My workspace',company:'',postalAddress:'',timezone:'Africa/Lagos',replyTo:'',trackingEnabled:false}}},{upsert:true});
+  await this.collection('workspace_settings').updateOne({id:true},{$setOnInsert:{id:true,data:{name:'CMDA Nigeria',company:'CMDA Nigeria',postalAddress:'',timezone:'Africa/Lagos',replyTo:'',trackingEnabled:false}}},{upsert:true});
   await this.collection('cmda_connector_state').updateOne({id:true},{$setOnInsert:{id:true,last_member_sync_at:null,last_feedback_delivery_at:null,last_feedback_error:null}},{upsert:true});
   await this.collection('counters').updateOne({id:'cmda_feedback_sequence'},{$setOnInsert:{id:'cmda_feedback_sequence',value:0}},{upsert:true});
  }

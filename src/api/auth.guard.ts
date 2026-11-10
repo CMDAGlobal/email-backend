@@ -13,7 +13,8 @@ export class ApiKeyGuard implements CanActivate {
   if(!['GET','HEAD','OPTIONS'].includes(req.method))this.auth.csrf(req,session.csrfToken);
   const ownerOnly=/^\/api\/v1\/manage\/(users|keys|audit)(\/|$)/.test(path)||(!['GET','HEAD'].includes(req.method)&&/^\/api\/v1\/manage\/(settings|domains|integrations)(\/|$)/.test(path));
   if(ownerOnly&&session.user.role!=='owner')throw new ForbiddenException('This action requires a workspace owner');
-  if(session.user.role==='analyst'&&!['GET','HEAD','OPTIONS'].includes(req.method)&&!accountRoute)throw new ForbiddenException('Your account has read-only access');
+  const editorOrOwnerOnly=/^\/api\/v1\/manage\/contacts-export(\/|$)/.test(path);
+  if(session.user.role==='analyst'&&(editorOrOwnerOnly||(!['GET','HEAD','OPTIONS'].includes(req.method)&&!accountRoute)))throw new ForbiddenException('Your account has read-only access');
   return true;
  }
 }

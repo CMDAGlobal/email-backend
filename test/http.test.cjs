@@ -1,21 +1,81 @@
 const {test,before,after}=require('node:test');
 const assert=require('node:assert/strict');
 const {spawn}=require('node:child_process');
-const {createHmac}=require('node:crypto');
+const {createHmac,createHash}=require('node:crypto');
 const key='http-test-admin-key-'.padEnd(64,'x');
 const secret='http-test-signing-key-'.padEnd(64,'y');
+const analystToken='a'.repeat(64);
+const analystTokenHash=createHash('sha256').update(analystToken).digest('hex');
+const ownerToken='b'.repeat(64);
+const ownerTokenHash=createHash('sha256').update(ownerToken).digest('hex');
 const base='http://127.0.0.1:3099';
 let server;
 
 function startFixtureServer(){
+ process.env.NODE_ENV='production';
  const {Database}=require('./dist/db/database');
+ const {createHash:hash}=require('node:crypto');
+ const aHash=hash('sha256').update('a'.repeat(64)).digest('hex');
+ const oHash=hash('sha256').update('b'.repeat(64)).digest('hex');
  Database.prototype.ready=async function(){};
  Database.prototype.onModuleInit=async function(){};
  Database.prototype.onModuleDestroy=async function(){};
  Database.prototype.workspaceSettings=async function(){return {};};
  Database.prototype.collection=function(name){return {
-  findOne:async filter=>name==='contacts'&&filter.id?{id:filter.id,email:'recipient@example.test'}:null,
-  find:()=>({sort:()=>({toArray:async()=>[]}),toArray:async()=>[]})
+  findOne:async filter=>{
+   if(name==='contacts'&&filter.id)return {id:filter.id,email:'recipient@example.test'};
+   if(name==='user_sessions'&&filter.token_hash===aHash)return {id:'sess-analyst',user_id:'usr-analyst',token_hash:aHash,csrf_token:'csrf-a',expires_at:new Date(Date.now()+3600000),created_at:new Date(),last_seen_at:new Date()};
+   if(name==='user_sessions'&&filter.token_hash===oHash)return {id:'sess-owner',user_id:'usr-owner',token_hash:oHash,csrf_token:'csrf-o',expires_at:new Date(Date.now()+3600000),created_at:new Date(),last_seen_at:new Date()};
+   if(name==='workspace_users'&&filter.id==='usr-analyst')return {id:'usr-analyst',email:'analyst@example.test',name:'Analyst',role:'analyst',must_change_password:false,disabled_at:null};
+   if(name==='workspace_users'&&filter.id==='usr-owner')return {id:'usr-owner',email:'owner@example.test',name:'Owner',role:'owner',must_change_password:false,disabled_at:null};
+   return null;
+  },
+  find:(filter,opts)=>{
+   const applyProjection=rows=>{
+    const proj=opts?.projection;
+    if(!proj)return rows;
+    const includeKeys=Object.keys(proj).filter(k=>k!=='_id'&&proj[k]);
+    return rows.map(r=>{
+     if(!includeKeys.length){const copy={...r};delete copy._id;return copy;}
+     const out={};for(const k of includeKeys)if(k in r)out[k]=r[k];return out;
+    });
+   };
+   let data=[];
+   if(name==='user_sessions'&&filter?.user_id==='usr-owner'){
+    data=[{_id:'mongo-id-1',id:'sess-owner',user_id:'usr-owner',token_hash:oHash,csrf_token:'csrf-o',created_at:new Date().toISOString(),last_seen_at:new Date().toISOString(),expires_at:new Date(Date.now()+3600000).toISOString()}];
+   }
+   if(name==='messages'){
+    data=[{_id:'mongo-msg-1',id:'msg-1',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',source:'transactional',source_key:'secret-source-key',subject:'Welcome',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},status:'sent',error:null,created_at:new Date().toISOString(),sent_at:new Date().toISOString()}];
+   }
+   if(name==='contacts'){
+    if(filter?.$or){
+     for(const cond of filter.$or){
+      const r=cond.email?.$regex??cond.first_name?.$regex;
+      if(typeof r==='string')new RegExp(r,'i');
+     }
+    }
+    data=[{_id:'mongo-c-1',id:'c2337c12-45e4-4273-90ca-43562b63d7c9',email:'recipient@example.test',first_name:'Recipient',status:'subscribed'}];
+   }
+   const projected=applyProjection(data);
+   const chain={sort:()=>chain,skip:()=>chain,limit:()=>chain,toArray:async()=>projected};
+   return chain;
+  },
+  countDocuments:async()=>1,
+  updateOne:async()=>({}),
+  aggregate:pipeline=>({
+   toArray:async()=>{
+    for(const stage of pipeline){
+     if(stage.$match?.$or){
+      for(const cond of stage.$match.$or){
+       const r=cond.email?.$regex??cond.subject?.$regex;
+       if(typeof r==='string')new RegExp(r,'i');
+      }
+     }
+    }
+    if(pipeline.some(s=>s.$group))return [{_id:'sent',total:1}];
+    return [{items:[{_id:'mongo-msg-1',id:'msg-1',email:'recipient@example.test',subject:'Welcome',source:'transactional',source_key:'secret-source-key',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},status:'sent',error:null,provider_id:'ses-1',created_at:new Date().toISOString(),sent_at:new Date().toISOString()}],total:[{total:1}]}];
+   }
+  })
  };};
  Database.prototype.transaction=async function(){
   throw new Error('Unexpected fixture database transaction');
@@ -24,7 +84,10 @@ function startFixtureServer(){
 }
 
 before(async()=>{
- server=spawn(process.execPath,['-e',`(${startFixtureServer.toString()})()`],{cwd:require('node:path').resolve(__dirname,'..'),env:{...process.env,NODE_ENV:'test',PORT:'3099',MONGODB_URI:'mongodb://127.0.0.1:1/dispatch?serverSelectionTimeoutMS=50',MONGODB_DATABASE:'dispatch_http_fixture',FRONTEND_ORIGIN:'http://localhost:5173',PUBLIC_API_URL:base,API_KEY:key,UNSUBSCRIBE_SECRET:secret,SEND_MODE:'dry-run',SES_FROM_EMAIL:'test@example.com',WORKER_ENABLED:'false',RUN_MIGRATIONS_ON_BOOT:'false',CMDA_ENABLED:'false'},stdio:'ignore'});
+ const env={...process.env,DOTENV_CONFIG_QUIET:'true',PORT:'3099',MONGODB_URI:'mongodb://127.0.0.1:1/dispatch?serverSelectionTimeoutMS=50',MONGODB_DATABASE:'dispatch_http_fixture',FRONTEND_ORIGIN:'http://localhost:5173',PUBLIC_API_URL:base,API_KEY:key,UNSUBSCRIBE_SECRET:secret,SEND_MODE:'dry-run',SES_FROM_EMAIL:'test@example.com',WORKER_ENABLED:'false',RUN_MIGRATIONS_ON_BOOT:'false',CMDA_ENABLED:'false'};
+ for(const k of Object.keys(env))if(k.toLowerCase()==='node_env')delete env[k];
+ env.NODE_ENV='production';
+ server=spawn(process.execPath,['-e',`(${startFixtureServer.toString()})()`],{cwd:require('node:path').resolve(__dirname,'..'),env,stdio:'ignore'});
  for(let i=0;i<100;i++){
   try{if((await fetch(base+'/health')).ok)return;}catch{}
   await new Promise(r=>setTimeout(r,100));
@@ -32,11 +95,17 @@ before(async()=>{
  throw Error('HTTP test server failed to start');
 });
 after(()=>server?.kill());
-test('liveness is public and admin endpoints reject missing or invalid keys',async()=>{
+
+test('liveness is public, Swagger /docs is hidden in production, and admin endpoints reject missing or invalid keys',async()=>{
  assert.equal((await fetch(base+'/health')).status,200);
+ const docsRes=await fetch(base+'/docs');
+ const docsText=await docsRes.text();
+ assert.equal(docsRes.status,404,docsText.slice(0,200));
+ assert.equal((await fetch(base+'/docs-json')).status,404);
  assert.equal((await fetch(base+'/api/v1/contacts')).status,401);
  assert.equal((await fetch(base+'/api/v1/contacts',{headers:{'X-API-Key':'wrong'}})).status,401);
 });
+
 test('malformed send IDs and invalid bodies are rejected before database access',async()=>{
  const headers={'X-API-Key':key,'Content-Type':'application/json'};
  assert.equal((await fetch(base+'/api/v1/campaigns/not-a-uuid/send',{method:'POST',headers,body:'{}'})).status,400);
@@ -44,7 +113,8 @@ test('malformed send IDs and invalid bodies are rejected before database access'
  assert.equal((await fetch(base+'/api/v1/contacts?limit=100000',{headers})).status,400);
  assert.equal((await fetch(base+'/api/v1/templates',{method:'POST',headers,body:JSON.stringify({name:'bad',subject:'Hello\r\nBcc: bad@example.com',html:'<p>Hi</p>'})})).status,400);
 });
-test('unsubscribe GET validates signed links and renders a confirmation without database writes',async()=>{
+
+test('unsubscribe GET validates signed links, masks the recipient email, hides contact lists, and performs no database writes',async()=>{
  const id='c2337c12-45e4-4273-90ca-43562b63d7c9';
  assert.equal((await fetch(`${base}/unsubscribe/${id}?token=bad`)).status,400);
  const token=createHmac('sha256',secret).update(id).digest('hex');
@@ -52,7 +122,54 @@ test('unsubscribe GET validates signed links and renders a confirmation without 
  assert.equal(response.status,200);
  const html=await response.text();
  assert.match(html,/Update your email preferences/);
- assert.match(html,/recipient@example\.test/);
- assert.match(html,/Unsubscribe from everything/);
+ assert.match(html,/r\*\*\*@example\.test/);
+ assert.doesNotMatch(html,/recipient@example\.test/);
+ assert.doesNotMatch(html,/listId/);
+ assert.match(html,/Unsubscribe from all marketing emails/);
  assert.equal(response.headers.get('cache-control'),'no-store');
+});
+
+test('analyst role is blocked from exporting contacts CSV while owner is allowed',async()=>{
+ const analystRes=await fetch(`${base}/api/v1/manage/contacts-export`,{headers:{Cookie:`dispatch_session=${analystToken}`}});
+ assert.equal(analystRes.status,403);
+ const ownerRes=await fetch(`${base}/api/v1/manage/contacts-export`,{headers:{Cookie:`dispatch_session=${ownerToken}`}});
+ assert.equal(ownerRes.status,200);
+});
+
+test('account sessions and message logs omit sensitive tokens, HTML bodies, and variables',async()=>{
+ const sessRes=await fetch(`${base}/api/v1/manage/account/sessions`,{headers:{Cookie:`dispatch_session=${ownerToken}`}});
+ assert.equal(sessRes.status,200);
+ const sessions=await sessRes.json();
+ assert.equal(sessions.length,1);
+ assert.equal(sessions[0].id,'sess-owner');
+ assert.equal(sessions[0].current,true);
+ assert.equal('token_hash' in sessions[0],false);
+ assert.equal('csrf_token' in sessions[0],false);
+ assert.equal('_id' in sessions[0],false);
+
+ const headers={'X-API-Key':key};
+ const opsRes=await fetch(`${base}/api/v1/manage/operations`,{headers});
+ assert.equal(opsRes.status,200);
+ const ops=await opsRes.json();
+ assert.equal(ops.items.length,1);
+ assert.equal('html' in ops.items[0],false);
+ assert.equal('variables' in ops.items[0],false);
+ assert.equal('source_key' in ops.items[0],false);
+ assert.equal('_id' in ops.items[0],false);
+
+ const txRes=await fetch(`${base}/api/v1/manage/transactional`,{headers});
+ assert.equal(txRes.status,200);
+ const tx=await txRes.json();
+ assert.equal(tx.length,1);
+ assert.equal('html' in tx[0],false);
+ assert.equal('variables' in tx[0],false);
+ assert.equal('source_key' in tx[0],false);
+});
+
+test('search endpoints safely escape regex metacharacters without throwing',async()=>{
+ const headers={'X-API-Key':key};
+ const payload=encodeURIComponent('.*[unclosed(');
+ assert.equal((await fetch(`${base}/api/v1/contacts?search=${payload}`,{headers})).status,200);
+ assert.equal((await fetch(`${base}/api/v1/manage/operations?search=${payload}`,{headers})).status,200);
+ assert.equal((await fetch(`${base}/api/v1/manage/archived-contacts?search=${payload}`,{headers})).status,200);
 });

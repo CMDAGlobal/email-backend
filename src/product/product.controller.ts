@@ -1,5 +1,9 @@
 import { BadRequestException,Body,Controller,Delete,Get,Header,Inject,Param,ParseUUIDPipe,Patch,Post,Query,UseGuards } from '@nestjs/common';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { config } from '../config';
 import { ApiKeyGuard } from '../api/auth.guard';
 import { ProductService } from './product.service';
 import { name,parse,rules } from './schemas';
@@ -64,6 +68,7 @@ export class ProductController {
  @Post('automations/:id/status') automationStatus(@Param('id',uuid) id:string,@Body() d:unknown){return this.service.automationStatus(id,parse(z.object({status:z.enum(['active','paused'])}),d).status);}
  @Post('automations/:id/enroll') automationEnroll(@Param('id',uuid) id:string,@Body() d:unknown){return this.service.automationEnroll(id,parse(z.object({contactId:z.uuid()}),d).contactId);}
  @Get('automations/:id/enrollments') automationEnrollments(@Param('id',uuid) id:string){return this.service.automationEnrollments(id);}
+ @Post('media/upload') async uploadMedia(@Body() d:unknown){const v=parse(z.object({filename:z.string().min(1).max(200),dataUrl:z.string().max(8000000)}),d);const m=v.dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,([A-Za-z0-9+/=\s]+)$/i);if(!m)throw new BadRequestException('Only PNG, JPEG, GIF, and WebP images are supported');const mime=m[1].toLowerCase()==='image/jpg'?'image/jpeg':m[1].toLowerCase(),ext=mime.split('/')[1]==='jpeg'?'jpg':mime.split('/')[1],buf=Buffer.from(m[2],'base64');if(!buf.length||buf.length>5*1024*1024)throw new BadRequestException('Image must be 5 MB or smaller');const base=v.filename.replace(/\.[^.]+$/,'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,60)||'image',name=`${base}_${randomBytes(4).toString('hex')}.${ext}`;for(const dir of [join(process.cwd(),'web','media','images'),join(__dirname,'..','web','media','images')]){try{mkdirSync(dir,{recursive:true});writeFileSync(join(dir,name),buf);}catch{}}await this.service.db.collection('media_files').updateOne({name},{$set:{name,mime,size:buf.length,data:buf,created_at:new Date()}},{upsert:true});return {url:`${config.PUBLIC_API_URL}/media/images/${name}`,name};}
  @Get('forms') forms(){return this.service.forms();}
  @Post('forms') formCreate(@Body() d:unknown){return this.service.formSave(d);}
  @Patch('forms/:id') formEdit(@Param('id',uuid) id:string,@Body() d:unknown){return this.service.formSave(d,id);}

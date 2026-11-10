@@ -5,6 +5,7 @@ dist/
 !.env.example
 coverage/
 *.log
+*.zip
 
 # CI workflows kept locally only (GitHub token lacks workflow scope)
 .github/

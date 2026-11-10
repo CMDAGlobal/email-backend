@@ -49,7 +49,14 @@ The connector creates a managed CMDA audience and standard segments. Stale, dele
 
 Create the first owner with `npm run owner:create`; `npm run owner:reset` deliberately replaces its password and revokes sessions. Passwords use scrypt. Browser sessions are HTTP-only, SameSite=Strict, and CSRF-protected. The bootstrap `API_KEY` remains available for recovery and initial setup.
 
-The admin API is under `/api/v1/manage`, transactional sending is `POST /api/v1/send`, health is `/health`, and Swagger discovery is `/docs`. Transactional keys are stored as hashes and are separate from admin access.
+The admin API is under `/api/v1/manage`, transactional sending is `POST /api/v1/send`, health is `/health`, and Swagger discovery is `/docs` (development/test only; disabled when `NODE_ENV=production`). Transactional keys are stored as hashes and are separate from admin access.
+
+## Privacy and security hardening
+
+- **Unsubscribe privacy**: Public unsubscribe pages mask recipient email addresses (e.g., `j***@example.com`), omit internal contact list/group names, and offer a one-click global unsubscribe from marketing emails.
+- **Role-based export controls**: Bulk CSV contact and archive exports (`/api/v1/manage/contacts-export`) are restricted to `owner` and `editor` roles; `analyst` accounts receive `403 Forbidden`.
+- **Log and session field redaction**: Session listings (`/api/v1/manage/account/sessions`) omit `token_hash` and `csrf_token`. Message delivery logs (`/api/v1/manage/operations`, `/api/v1/manage/transactional`, `/api/v1/manage/campaigns/:id/messages`) omit `html`, `variables`, `source_key`, and internal MongoDB `_id` fields.
+- **Search sanitization**: All user-supplied search queries across contacts, archived contacts, operations, and audit logs escape regular expression metacharacters before running MongoDB `$regex` filters.
 
 ## AWS
 
