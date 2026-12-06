@@ -13,7 +13,15 @@ async function bootstrap() {
  if(config.RUN_MIGRATIONS_ON_BOOT){const {migrate}=await import('./db/migrate');await migrate();console.log('Migrations complete');}
  const app=await NestFactory.create(AppModule,{bodyParser:false});
  app.getHttpAdapter().getInstance().set('trust proxy',1);
- app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));app.use(json({limit:'8mb'}));app.use(urlencoded({extended:false,limit:'20kb'}));
+ app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));
+ app.use((req:Request,res:Response,next:NextFunction)=>{
+  if(/^\/public\/forms\/[a-z0-9]+(?:-[a-z0-9]+)*\/?$/i.test(req.path)){
+   res.removeHeader('X-Frame-Options');
+   res.setHeader('Content-Security-Policy',`default-src 'self'; base-uri 'self'; form-action 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; font-src 'self' https: data:; script-src 'none'; object-src 'none'; frame-ancestors ${config.EMBED_FRAME_ANCESTORS}`);
+  }
+  next();
+ });
+ app.use(json({limit:'8mb'}));app.use(urlencoded({extended:false,limit:'20kb'}));
  app.use(rejectInjectionMiddleware);
  app.use((req:Request,res:Response,next:NextFunction)=>{if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');next();});
  // Serve the built React app from web/ when present so the SPA shares this origin

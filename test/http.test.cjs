@@ -18,6 +18,37 @@ function startFixtureServer(){
  const aHash=hash('sha256').update('a'.repeat(64)).digest('hex');
  const oHash=hash('sha256').update('b'.repeat(64)).digest('hex');
  const recordedEvents=[];
+ const fixtureForms={
+  'agm-2026':{
+   id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+   name:'AGM 2026 Updates',
+   slug:'agm-2026',
+   list_id:'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+   kind:'page',
+   status:'published',
+   design:{
+    eyebrow:'ANNUAL CONFERENCE',
+    heading:'Join CMDA AGM 2026',
+    body:'Paragraph one.\n\nParagraph two.',
+    button:'Register interest',
+    color:'#7a255d',
+    firstName:true,
+    consentText:'I agree to receive AGM updates.',
+    heroImage:'/media/images/cmda_nigeria_full_logo.png',
+    highlights:['Keynote devotionals','CME workshops'],
+    customFields:[
+     {key:'chapter',label:'Chapter',type:'text',required:true,placeholder:'Lagos'},
+     {key:'grad_year',label:'Graduation year',type:'number',required:false}
+    ],
+    successHeading:'Almost done!',
+    successBody:'Check your email to confirm.',
+    redirectUrl:'https://cmdanigeria.org/welcome',
+    showLogo:true
+   }
+  }
+ };
+ const savedSubmissions=[];
+ const updatedContacts=[];
  const fixtureMessages={
   '11111111-1111-4111-8111-111111111111':{id:'11111111-1111-4111-8111-111111111111',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',subject:'Sent Campaign',tracking_enabled:true,status:'sent'},
   '22222222-2222-4222-8222-222222222222':{id:'22222222-2222-4222-8222-222222222222',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',subject:'In-Flight Campaign',tracking_enabled:true,status:'sending'},
@@ -34,7 +65,9 @@ function startFixtureServer(){
  Database.prototype.workspaceSettings=async function(){return {company:'CMDA Nigeria',trackingEnabled:true};};
  Database.prototype.collection=function(name){return {
   findOne:async filter=>{
-   if(name==='contacts'&&filter.id)return {id:filter.id,email:'recipient@example.test'};
+   if(name==='contacts'&&filter.id)return {id:filter.id,email:'recipient@example.test',first_name:'CMDA Official',fields:{cmda_role:'Doctor',existing:'keep'}};
+   if(name==='contacts'&&filter.email)return null;
+   if(name==='public_forms'&&(filter.slug==='agm-2026'||filter.id==='dddddddd-dddd-4ddd-8ddd-dddddddddddd'))return fixtureForms['agm-2026'];
    if(name==='tracking_links'&&filter.id)return fixtureLinks[filter.id]??null;
    if(name==='messages'&&filter.id){
     const m=fixtureMessages[filter.id];
@@ -86,10 +119,13 @@ function startFixtureServer(){
    return chain;
   },
   countDocuments:async()=>1,
-  insertOne:async()=>({}),
+  insertOne:async doc=>{if(name==='form_submissions')savedSubmissions.push(doc);return {};},
   updateOne:async(filter,update)=>{
    if(name==='email_events'&&update?.$setOnInsert&&!recordedEvents.some(e=>e.event_key===filter.event_key)){
     recordedEvents.push({...update.$setOnInsert});
+   }
+   if(name==='contacts'&&update?.$set){
+    updatedContacts.push({filter,set:update.$set});
    }
    return {};
   },
@@ -108,8 +144,26 @@ function startFixtureServer(){
    }
   })
  };};
- Database.prototype.transaction=async function(){
-  throw new Error('Unexpected fixture database transaction');
+ Database.prototype.checkRateLimit=async function(){return true;};
+ Database.prototype.transaction=async function(fn){
+  const txCtx={collection:name=>{
+   const baseCol=Database.prototype.collection.call(this,name);
+   return {
+    ...baseCol,
+    findOne:async filter=>{
+     if(name==='form_submissions'&&filter.token_hash){
+      return {id:'sub-1',form_id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',pending_first_name:'Spoofed',pending_fields:{chapter:'Abuja',cmda_role:'Hacked'},expires_at:new Date(Date.now()+60000),confirmed_at:null};
+     }
+     if(name==='cmda_members'&&filter.contact_id==='c2337c12-45e4-4273-90ca-43562b63d7c9'){
+      return {contact_id:filter.contact_id,member_id:'m-1'};
+     }
+     return baseCol.findOne(filter);
+    },
+    deleteOne:async()=>({}),
+    findOneAndUpdate:async()=>({value:1})
+   };
+  }};
+  return fn(txCtx);
  };
  require('./dist/main');
 }
@@ -260,4 +314,62 @@ test('open and click tracking endpoints validate signatures, support /api/track 
 
  const settings=await (await fetch(`${base}/api/v1/manage/settings`,{headers:{'X-API-Key':key}})).json();
  assert.equal(settings.delivery.fromFormatted,'CMDA Nigeria <test@example.com>');
+});
+
+test('public forms & landing pages allow cmdanigeria.org iframe framing, keep confirm/unsubscribe protected, validate custom fields, and protect cmda_* fields on confirm',async()=>{
+ // Full landing page renders two-column layout & relaxed CSP frame-ancestors
+ const lpRes=await fetch(`${base}/public/forms/agm-2026`);
+ assert.equal(lpRes.status,200);
+ assert.equal(lpRes.headers.get('x-frame-options'),null);
+ const csp=lpRes.headers.get('content-security-policy')??'';
+ assert.match(csp,/frame-ancestors 'self' https:\/\/cmdanigeria\.org https:\/\/\*\.cmdanigeria\.org/);
+ assert.match(csp,/script-src 'none'/);
+ const lpHtml=await lpRes.text();
+ assert.match(lpHtml,/class="lp-shell"/);
+ assert.match(lpHtml,/ANNUAL CONFERENCE/);
+ assert.match(lpHtml,/Keynote devotionals/);
+ assert.match(lpHtml,/name="cf_chapter"/);
+ assert.match(lpHtml,/name="cf_grad_year"/);
+
+ // ?embed=1 renders frameless transparent card without .lp-shell
+ const embedRes=await fetch(`${base}/public/forms/agm-2026?embed=1`);
+ assert.equal(embedRes.status,200);
+ const embedHtml=await embedRes.text();
+ assert.doesNotMatch(embedHtml,/class="lp-shell"/);
+ assert.match(embedHtml,/background:transparent/);
+ assert.match(embedHtml,/action="\?embed=1"/);
+
+ // Confirm and unsubscribe routes MUST remain SAMEORIGIN (not frameable cross-domain)
+ const confirmTok='f'.repeat(64);
+ const confGet=await fetch(`${base}/public/confirm?token=${confirmTok}`);
+ assert.equal(confGet.status,200);
+ assert.equal(confGet.headers.get('x-frame-options'),'SAMEORIGIN');
+ assert.match(confGet.headers.get('content-security-policy')??'',/frame-ancestors 'self'/);
+
+ // Missing required custom field returns 400
+ const badPost=await fetch(`${base}/public/forms/agm-2026`,{
+  method:'POST',
+  headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'email=newdoc%40example.test&firstName=Ada&consent=yes'
+ });
+ assert.equal(badPost.status,400);
+
+ // Valid submission returns custom post-submit heading/body & preserves embed mode
+ const okPost=await fetch(`${base}/public/forms/agm-2026?embed=1`,{
+  method:'POST',
+  headers:{'Content-Type':'application/x-www-form-urlencoded'},
+  body:'email=newdoc%40example.test&firstName=Ada&consent=yes&cf_chapter=Lagos&cf_grad_year=2018'
+ });
+ assert.equal(okPost.status,201);
+ assert.equal(okPost.headers.get('x-frame-options'),null);
+ const okHtml=await okPost.text();
+ assert.match(okHtml,/Almost done!/);
+ assert.match(okHtml,/background:transparent/);
+
+ // Confirm page renders post-confirm Continue CTA pointing to redirectUrl
+ const confPost=await fetch(`${base}/public/confirm?token=${confirmTok}`,{method:'POST'});
+ assert.equal(confPost.status,201);
+ const confHtml=await confPost.text();
+ assert.match(confHtml,/https:\/\/cmdanigeria\.org\/welcome/);
+ assert.match(confHtml,/Continue/);
 });

@@ -198,3 +198,73 @@ test('ingestEvent records SES click URL, inferred open, and falls back to provid
   assert.equal(openEv?.message_id, messageId);
   assert.equal(openEv?.metadata?.inferredFromClick, true);
 });
+
+test('formInput validates extended landing page design, blocks unsafe URLs, and rejects duplicate custom field keys', async () => {
+  const { formInput, parse } = await import('../src/product/schemas');
+  const listId = randomUUID();
+  const parsed = parse(formInput, {
+    name: 'AGM 2026',
+    slug: 'agm-2026',
+    listId,
+    kind: 'page',
+    status: 'published',
+    design: {
+      heading: 'Join AGM 2026',
+      body: 'Details here.',
+      button: 'Register',
+      color: '#7a255d',
+      consentText: 'I agree to receive updates.',
+      eyebrow: 'ANNUAL CONFERENCE',
+      heroImage: '/media/images/cmda_nigeria_full_logo.png',
+      highlights: ['Plenary sessions', 'CME credits'],
+      customFields: [
+        { key: 'chapter', label: 'Chapter', type: 'text', required: true, placeholder: 'Lagos' },
+        { key: 'grad_year', label: 'Graduation year', type: 'number', required: false },
+      ],
+      redirectUrl: 'https://cmdanigeria.org/thanks',
+      showLogo: true,
+    },
+  });
+  assert.equal(parsed.design.customFields.length, 2);
+  assert.equal(parsed.design.highlights.length, 2);
+  assert.equal(parsed.design.redirectUrl, 'https://cmdanigeria.org/thanks');
+
+  assert.throws(() =>
+    parse(formInput, {
+      name: 'Bad img',
+      slug: 'bad-img',
+      listId,
+      kind: 'form',
+      status: 'draft',
+      design: {
+        heading: 'H',
+        body: 'B',
+        button: 'Go',
+        color: '#7a255d',
+        consentText: 'I agree to email.',
+        heroImage: 'javascript:alert(1)',
+      },
+    }),
+  );
+
+  assert.throws(() =>
+    parse(formInput, {
+      name: 'Dup fields',
+      slug: 'dup-fields',
+      listId,
+      kind: 'form',
+      status: 'draft',
+      design: {
+        heading: 'H',
+        body: 'B',
+        button: 'Go',
+        color: '#7a255d',
+        consentText: 'I agree to email.',
+        customFields: [
+          { key: 'chapter', label: 'Chapter', type: 'text' },
+          { key: 'chapter', label: 'Duplicate', type: 'text' },
+        ],
+      },
+    }),
+  );
+});
