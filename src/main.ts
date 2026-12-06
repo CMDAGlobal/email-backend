@@ -6,13 +6,15 @@ import { json,urlencoded,static as serveStatic,type Request,type Response,type N
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseErrorsFilter } from './product/database-errors.filter';
+import { rejectInjectionMiddleware } from './api/security';
 import { config } from './config';
 import { AppModule } from './app.module';
 async function bootstrap() {
  if(config.RUN_MIGRATIONS_ON_BOOT){const {migrate}=await import('./db/migrate');await migrate();console.log('Migrations complete');}
  const app=await NestFactory.create(AppModule,{bodyParser:false});
- app.getHttpAdapter().getInstance().set('trust proxy',['loopback','linklocal','uniquelocal']);
+ app.getHttpAdapter().getInstance().set('trust proxy',1);
  app.use(helmet({crossOriginResourcePolicy:{policy:'cross-origin'}}));app.use(json({limit:'8mb'}));app.use(urlencoded({extended:false,limit:'20kb'}));
+ app.use(rejectInjectionMiddleware);
  app.use((req:Request,res:Response,next:NextFunction)=>{if(req.path.startsWith('/api/'))res.setHeader('Cache-Control','no-store');next();});
  // Serve the built React app from web/ when present so the SPA shares this origin
  // (session cookie is SameSite=strict and cannot work cross-domain).

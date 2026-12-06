@@ -17,13 +17,33 @@ function startFixtureServer(){
  const {createHash:hash}=require('node:crypto');
  const aHash=hash('sha256').update('a'.repeat(64)).digest('hex');
  const oHash=hash('sha256').update('b'.repeat(64)).digest('hex');
+ const recordedEvents=[];
+ const fixtureMessages={
+  '11111111-1111-4111-8111-111111111111':{id:'11111111-1111-4111-8111-111111111111',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',subject:'Sent Campaign',tracking_enabled:true,status:'sent'},
+  '22222222-2222-4222-8222-222222222222':{id:'22222222-2222-4222-8222-222222222222',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',subject:'In-Flight Campaign',tracking_enabled:true,status:'sending'},
+  '33333333-3333-4333-8333-333333333333':{id:'33333333-3333-4333-8333-333333333333',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',subject:'Dry Run Campaign',tracking_enabled:true,status:'dry_run'}
+ };
+ const fixtureLinks={
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa':{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',message_id:'11111111-1111-4111-8111-111111111111',url:'https://cmdanigeria.org/updates'},
+  'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb':{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',message_id:'22222222-2222-4222-8222-222222222222',url:'https://cmdanigeria.org/live'},
+  'cccccccc-cccc-4ccc-8ccc-cccccccccccc':{id:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',message_id:'33333333-3333-4333-8333-333333333333',url:'https://cmdanigeria.org/dry'}
+ };
  Database.prototype.ready=async function(){};
  Database.prototype.onModuleInit=async function(){};
  Database.prototype.onModuleDestroy=async function(){};
- Database.prototype.workspaceSettings=async function(){return {};};
+ Database.prototype.workspaceSettings=async function(){return {company:'CMDA Nigeria',trackingEnabled:true};};
  Database.prototype.collection=function(name){return {
   findOne:async filter=>{
    if(name==='contacts'&&filter.id)return {id:filter.id,email:'recipient@example.test'};
+   if(name==='tracking_links'&&filter.id)return fixtureLinks[filter.id]??null;
+   if(name==='messages'&&filter.id){
+    const m=fixtureMessages[filter.id];
+    if(!m)return null;
+    if(filter.status?.$in&&!filter.status.$in.includes(m.status))return null;
+    if(typeof filter.status==='string'&&m.status!==filter.status)return null;
+    if(filter.tracking_enabled?.$ne===false&&m.tracking_enabled===false)return null;
+    return m;
+   }
    if(name==='user_sessions'&&filter.token_hash===aHash)return {id:'sess-analyst',user_id:'usr-analyst',token_hash:aHash,csrf_token:'csrf-a',expires_at:new Date(Date.now()+3600000),created_at:new Date(),last_seen_at:new Date()};
    if(name==='user_sessions'&&filter.token_hash===oHash)return {id:'sess-owner',user_id:'usr-owner',token_hash:oHash,csrf_token:'csrf-o',expires_at:new Date(Date.now()+3600000),created_at:new Date(),last_seen_at:new Date()};
    if(name==='workspace_users'&&filter.id==='usr-analyst')return {id:'usr-analyst',email:'analyst@example.test',name:'Analyst',role:'analyst',must_change_password:false,disabled_at:null};
@@ -44,8 +64,13 @@ function startFixtureServer(){
    if(name==='user_sessions'&&filter?.user_id==='usr-owner'){
     data=[{_id:'mongo-id-1',id:'sess-owner',user_id:'usr-owner',token_hash:oHash,csrf_token:'csrf-o',created_at:new Date().toISOString(),last_seen_at:new Date().toISOString(),expires_at:new Date(Date.now()+3600000).toISOString()}];
    }
+   if(name==='email_events'){
+    data=recordedEvents;
+   }
    if(name==='messages'){
-    data=[{_id:'mongo-msg-1',id:'msg-1',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',source:'transactional',source_key:'secret-source-key',subject:'Welcome',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},status:'sent',error:null,created_at:new Date().toISOString(),sent_at:new Date().toISOString()}];
+    data=filter?.id?.$in
+     ? filter.id.$in.map(id=>fixtureMessages[id]).filter(Boolean)
+     : [{_id:'mongo-msg-1',id:'msg-1',contact_id:'c2337c12-45e4-4273-90ca-43562b63d7c9',source:'transactional',source_key:'secret-source-key',subject:'Welcome',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},attachments:[{filename:'secret.pdf',contentType:'application/pdf',content:'YWJj'}],status:'sent',error:null,created_at:new Date().toISOString(),sent_at:new Date().toISOString()}];
    }
    if(name==='contacts'){
     if(filter?.$or){
@@ -61,7 +86,13 @@ function startFixtureServer(){
    return chain;
   },
   countDocuments:async()=>1,
-  updateOne:async()=>({}),
+  insertOne:async()=>({}),
+  updateOne:async(filter,update)=>{
+   if(name==='email_events'&&update?.$setOnInsert&&!recordedEvents.some(e=>e.event_key===filter.event_key)){
+    recordedEvents.push({...update.$setOnInsert});
+   }
+   return {};
+  },
   aggregate:pipeline=>({
    toArray:async()=>{
     for(const stage of pipeline){
@@ -73,7 +104,7 @@ function startFixtureServer(){
      }
     }
     if(pipeline.some(s=>s.$group))return [{_id:'sent',total:1}];
-    return [{items:[{_id:'mongo-msg-1',id:'msg-1',email:'recipient@example.test',subject:'Welcome',source:'transactional',source_key:'secret-source-key',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},status:'sent',error:null,provider_id:'ses-1',created_at:new Date().toISOString(),sent_at:new Date().toISOString()}],total:[{total:1}]}];
+    return [{items:[{_id:'mongo-msg-1',id:'msg-1',email:'recipient@example.test',subject:'Welcome',source:'transactional',source_key:'secret-source-key',html:'<p>Secret HTML</p>',variables:{secretCode:'12345'},attachments:[{filename:'secret.pdf',contentType:'application/pdf',content:'YWJj'}],status:'sent',error:null,provider_id:'ses-1',created_at:new Date().toISOString(),sent_at:new Date().toISOString()}],total:[{total:1}]}];
    }
   })
  };};
@@ -154,6 +185,7 @@ test('account sessions and message logs omit sensitive tokens, HTML bodies, and 
  assert.equal(ops.items.length,1);
  assert.equal('html' in ops.items[0],false);
  assert.equal('variables' in ops.items[0],false);
+ assert.equal('attachments' in ops.items[0],false);
  assert.equal('source_key' in ops.items[0],false);
  assert.equal('_id' in ops.items[0],false);
 
@@ -163,6 +195,7 @@ test('account sessions and message logs omit sensitive tokens, HTML bodies, and 
  assert.equal(tx.length,1);
  assert.equal('html' in tx[0],false);
  assert.equal('variables' in tx[0],false);
+ assert.equal('attachments' in tx[0],false);
  assert.equal('source_key' in tx[0],false);
 });
 
@@ -172,4 +205,59 @@ test('search endpoints safely escape regex metacharacters without throwing',asyn
  assert.equal((await fetch(`${base}/api/v1/contacts?search=${payload}`,{headers})).status,200);
  assert.equal((await fetch(`${base}/api/v1/manage/operations?search=${payload}`,{headers})).status,200);
  assert.equal((await fetch(`${base}/api/v1/manage/archived-contacts?search=${payload}`,{headers})).status,200);
+});
+
+test('anti-injection middleware blocks NoSQL operators, dotted keys, prototype keys, and null bytes',async()=>{
+ const headers={'X-API-Key':key,'Content-Type':'application/json'};
+ assert.equal((await fetch(base+'/api/v1/contacts',{method:'POST',headers,body:JSON.stringify({email:{$ne:null},consentSource:'signup'})})).status,400);
+ assert.equal((await fetch(base+'/api/v1/contacts',{method:'POST',headers,body:JSON.stringify({email:'doctor@cmdanigeria.org',consentSource:'signup',fields:{'a.b':'x'}})})).status,400);
+ assert.equal((await fetch(base+'/api/v1/contacts?search[$ne]=1',{headers:{'X-API-Key':key}})).status,400);
+ assert.equal((await fetch(base+'/api/v1/contacts?search=abc%00def',{headers:{'X-API-Key':key}})).status,400);
+});
+
+test('open and click tracking endpoints validate signatures, support /api/track aliases, record sent/sending events, and never inflate dry runs',async()=>{
+ const sentId='11111111-1111-4111-8111-111111111111';
+ const sendingLink='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const dryLink='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ const sentLink='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const sign=v=>createHmac('sha256',secret).update(v).digest('hex');
+
+ // Tampered tokens rejected
+ assert.equal((await fetch(`${base}/track/open/${sentId}?token=bad`)).status,404);
+ assert.equal((await fetch(`${base}/track/click/${sentLink}?token=bad`,{redirect:'manual'})).status,404);
+
+ // Valid open pixel on both /track/open and /api/track/open
+ const openRes=await fetch(`${base}/track/open/${sentId}?token=${sign('open:'+sentId)}`);
+ assert.equal(openRes.status,200);
+ assert.match(openRes.headers.get('content-type')??'',/image\/gif/);
+ assert.match(openRes.headers.get('cache-control')??'',/no-store/);
+ assert.equal(openRes.headers.get('cross-origin-resource-policy'),'cross-origin');
+ const apiOpenRes=await fetch(`${base}/api/track/open/${sentId}?token=${sign('open:'+sentId)}`);
+ assert.equal(apiOpenRes.status,200);
+
+ // Click on sent message redirects & records click
+ const clickRes=await fetch(`${base}/track/click/${sentLink}?token=${sign('click:'+sentLink)}`,{redirect:'manual'});
+ assert.equal(clickRes.status,302);
+ assert.equal(clickRes.headers.get('location'),'https://cmdanigeria.org/updates');
+
+ // Click on in-flight 'sending' message via /api/track/click redirects & records click + inferred open
+ const apiClickRes=await fetch(`${base}/api/track/click/${sendingLink}?token=${sign('click:'+sendingLink)}`,{redirect:'manual'});
+ assert.equal(apiClickRes.status,302);
+ assert.equal(apiClickRes.headers.get('location'),'https://cmdanigeria.org/live');
+
+ // Click on dry_run message redirects cleanly without recording fake event
+ const dryClickRes=await fetch(`${base}/track/click/${dryLink}?token=${sign('click:'+dryLink)}`,{redirect:'manual'});
+ assert.equal(dryClickRes.status,302);
+ assert.equal(dryClickRes.headers.get('location'),'https://cmdanigeria.org/dry');
+
+ // Verify recorded activity events & formatted From in settings
+ const activity=await (await fetch(`${base}/api/v1/manage/activity`,{headers:{'X-API-Key':key}})).json();
+ assert.equal(activity.some(e=>e.type==='open'&&e.subject==='Sent Campaign'),true);
+ assert.equal(activity.some(e=>e.type==='click'&&e.subject==='Sent Campaign'),true);
+ assert.equal(activity.some(e=>e.type==='click'&&e.subject==='In-Flight Campaign'),true);
+ assert.equal(activity.some(e=>e.type==='open'&&e.subject==='In-Flight Campaign'),true);
+ assert.equal(activity.some(e=>e.subject==='Dry Run Campaign'),false);
+
+ const settings=await (await fetch(`${base}/api/v1/manage/settings`,{headers:{'X-API-Key':key}})).json();
+ assert.equal(settings.delivery.fromFormatted,'CMDA Nigeria <test@example.com>');
 });
